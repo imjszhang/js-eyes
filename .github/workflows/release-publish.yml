@@ -1,6 +1,11 @@
 name: Controlled Release Publish
 
 on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       ref:
@@ -39,7 +44,73 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_release: ${{ steps.resolve.outputs.should_release }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      confirm_version: ${{ steps.resolve.outputs.confirm_version }}
+      npm_tag: ${{ steps.resolve.outputs.npm_tag }}
+      publish_npm: ${{ steps.resolve.outputs.publish_npm }}
+      create_github_release: ${{ steps.resolve.outputs.create_github_release }}
+    steps:
+      - name: Checkout trigger ref
+        uses: actions/checkout@v7
+
+      - name: Resolve release trigger
+        id: resolve
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_CONFIRM_VERSION: ${{ inputs.confirm_version }}
+          INPUT_NPM_TAG: ${{ inputs.npm_tag }}
+          INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
+          INPUT_CREATE_GITHUB_RELEASE: ${{ inputs.create_github_release }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            {
+              echo "should_release=true"
+              echo "ref=$INPUT_REF"
+              echo "confirm_version=$INPUT_CONFIRM_VERSION"
+              echo "npm_tag=$INPUT_NPM_TAG"
+              echo "publish_npm=$INPUT_PUBLISH_NPM"
+              echo "create_github_release=$INPUT_CREATE_GITHUB_RELEASE"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            {
+              echo "should_release=true"
+              echo "ref=$GITHUB_REF_NAME"
+              echo "confirm_version=$VERSION"
+              echo "npm_tag=latest"
+              echo "publish_npm=true"
+              echo "create_github_release=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VERSION="$(node -p "require('./package.json').version")"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            echo "Tag v${VERSION} already exists; skipping automatic release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Detected unreleased version ${VERSION} on main; scheduling automatic release."
+            {
+              echo "should_release=true"
+              echo "ref=main"
+              echo "confirm_version=$VERSION"
+              echo "npm_tag=latest"
+              echo "publish_npm=true"
+              echo "create_github_release=true"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
   verify:
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -48,8 +119,8 @@ jobs:
     steps:
       - name: Restrict publish source
         env:
-          RELEASE_REF: ${{ inputs.ref }}
-          RELEASE_VERSION: ${{ inputs.confirm_version }}
+          RELEASE_REF: ${{ needs.detect.outputs.ref }}
+          RELEASE_VERSION: ${{ needs.detect.outputs.confirm_version }}
         run: |
           if [ "$RELEASE_REF" != "main" ] && [ "$RELEASE_REF" != "v$RELEASE_VERSION" ]; then
             echo "ref must be main or v$RELEASE_VERSION" >&2
@@ -59,7 +130,7 @@ jobs:
       - name: Checkout release source
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.detect.outputs.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -73,7 +144,7 @@ jobs:
       - name: Verify release metadata
         id: metadata
         env:
-          EXPECTED_VERSION: ${{ inputs.confirm_version }}
+          EXPECTED_VERSION: ${{ needs.detect.outputs.confirm_version }}
         run: |
           npm run release:verify -- --write-notes dist/release-notes.md
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -116,7 +187,8 @@ jobs:
             dist/release-checksums.sha256
 
   publish:
-    needs: verify
+    needs: [detect, verify]
+    if: needs.detect.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release-production
@@ -136,7 +208,7 @@ jobs:
           path: dist
 
       - name: Setup Node.js for npm trusted publishing
-        if: inputs.publish_npm
+        if: needs.detect.outputs.publish_npm == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -144,17 +216,17 @@ jobs:
           package-manager-cache: false
 
       - name: Install npm CLI with trusted publishing support
-        if: inputs.publish_npm
+        if: needs.detect.outputs.publish_npm == 'true'
         run: npm install --global npm@11.18.0
 
       - name: Publish npm packages through OIDC
-        if: inputs.publish_npm
+        if: needs.detect.outputs.publish_npm == 'true'
         env:
           RELEASE_PUBLISH_CONFIRMED: ${{ needs.verify.outputs.version }}
-        run: node scripts/publish-release-packages.js dist/release-packages "${{ inputs.npm_tag }}"
+        run: node scripts/publish-release-packages.js dist/release-packages "${{ needs.detect.outputs.npm_tag }}"
 
       - name: Create or update GitHub Release
-        if: inputs.create_github_release
+        if: needs.detect.outputs.create_github_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: v${{ needs.verify.outputs.version }}
