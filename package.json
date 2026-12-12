@@ -1,6 +1,6 @@
 {
   "name": "js-eyes-monorepo",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "private": true,
   "description": "JS Eyes monorepo for npm CLI, runtime packages, and extension skills",
   "workspaces": [
@@ -61,14 +61,18 @@
     "fast-uri": "4.2.3",
     "undici": "7.30.1",
     "shell-quote": "1.12.0",
+    "css-what": "8.1.0",
     "archiver": {
-      "readdir-glob": "4.0.0"
+      "readdir-glob": {
+        ".": "4.0.0",
+        "minimatch": "^11.0.12"
+      }
     }
   },
   "dependencies": {
     "archiver": "^8.0.0",
     "chokidar": "^3.6.0",
-    "ws": "^8.19.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

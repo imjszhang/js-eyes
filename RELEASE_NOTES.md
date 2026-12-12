@@ -1,5 +1,41 @@
 # Release Notes
 
+## v2.13.0
+
+Minor release adding open Shadow DOM support to shared page interaction and HTML
+extraction primitives, hardening runtime network egress defaults and extension-free
+CDP/BiDi documentation, and patching dependency security advisories.
+
+### Highlights
+
+- **Open Shadow DOM support (`@js-eyes/client-sdk/protocol`)**:
+  - `getOuterHtmlInPage` preserves open Shadow DOM content via
+    `getHTML({ serializableShadowRoots: true })` with a recursive
+    `<template shadowrootmode="open">` fallback while keeping a fast path for
+    Light DOM pages.
+  - `clickInPage`, `scrollInPage`, and `wheelInPage` traverse open shadow roots
+    across CSS selectors, visible bounds, and text/button fallbacks, and remain
+    100% self-contained for Chrome MV3 `chrome.scripting.executeScript`
+    function serialization as well as CDP/BiDi connectors.
+- **Configuration & Repository Layout**:
+  - Default `egressAllowlist` to wildcard while preserving explicit host
+    restriction rules.
+  - Complete extraction of browser extensions into `imjszhang/js-eyes-extension`
+    and update documentation for extension-free CDP/BiDi workflows.
+
+### Security & Fixes
+
+- Update `ws` to `^8.23.2` (`GHSA-37g9-w4hg-h9qr`) and `cross-spawn` to `7.1.2`.
+- Update `archiver -> readdir-glob -> minimatch` to `^11.0.12`
+  (`GHSA-3924-r96c-gp9w`) and override `css-what` to `8.1.0`
+  (`GHSA-4x64-245j-54h4`, `GHSA-2xp8-p559-r942`, `GHSA-9j36-46c5-8qff`).
+
+### Upgrade Notes
+
+Upgrade `@js-eyes/client-sdk` and `js-eyes` to **2.13.0** and update Chrome/Firefox
+extensions in `imjszhang/js-eyes-extension` to **2.13.0** to enable open Shadow
+DOM traversal and serialization across all browser targets.
+
 ## v2.12.0
 
 Minor release adding first-class drag, wheel, text selection, tab zoom, and tab

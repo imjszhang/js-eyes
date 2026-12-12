@@ -90,10 +90,8 @@ Official X API tests must use `tests/helpers/official-api-env.js` for mocked
 requests and proxy environment changes. The helper isolates inherited proxy
 settings for the duration of asynchronous work and restores them on success or
 failure. Tests should pass with the developer's normal proxy environment.
-- `archiver@8` is scoped to `readdir-glob@4.0.0`, which uses patched
-  `minimatch@11`, to address GHSA-g3hv-75wg-m249. Remove this override once
-  archiver adopts the patched dependency chain. Validate archive builds and
-  package smoke checks when changing it.
+- `archiver@8` is scoped to `readdir-glob@4.0.0` (with nested `minimatch@11.0.12`) to address GHSA-g3hv-75wg-m249 and GHSA-3924-r96c-gp9w. Remove this override once `archiver` adopts the patched dependency chain.
+- Root `css-what@8.1.0` override keeps `cheerio@1.2.0` (`cheerio-select` / `css-select`) on a patched `css-what` version addressing GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, and GHSA-9j36-46c5-8qff without downgrading `cheerio`. Remove once upstream `cheerio-select` updates its range. Validate archive builds, `cheerio` runtime parsing, and package smoke checks when changing these overrides.
 - A dependency pull request must pass `npm audit`, the full test suite, and all affected builds.
 
 ## Pull requests

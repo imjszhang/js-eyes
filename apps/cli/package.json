@@ -1,6 +1,6 @@
 {
   "name": "js-eyes",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "description": "JS Eyes CLI, local browser automation server, Native Messaging host, and MCP server",
   "main": "src/cli.js",
   "exports": {
@@ -57,8 +57,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@js-eyes/client-sdk": "2.12.0",
-    "ws": "^8.19.0",
+    "@js-eyes/client-sdk": "2.13.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   }
 }
