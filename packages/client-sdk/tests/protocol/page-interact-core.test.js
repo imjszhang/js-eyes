@@ -155,6 +155,190 @@ describe('in-page state and refs', () => {
     assert.equal(zoomInPage(0).zoomFactor, 1);
     assert.equal(global.document.documentElement.style.zoom, '');
   });
+
+  it('serializes open shadow roots via getHTML or fallback and keeps outerHTML fast path', () => {
+    delete require.cache[require.resolve('../../protocol/page-interact-core')];
+    const core = require('../../protocol/page-interact-core');
+
+    // 1) Fast path when no shadowRoot exists
+    global.document = {
+      documentElement: {
+        nodeType: 1,
+        tagName: 'HTML',
+        outerHTML: '<html><body>plain</body></html>',
+        childNodes: [{ nodeType: 1, tagName: 'BODY', childNodes: [] }],
+      },
+    };
+    assert.equal(core.getOuterHtmlInPage(), '<html><body>plain</body></html>');
+
+    // 2) Primary getHTML path passes collected nested shadowRoots and preserves <html> attributes
+    const nestedShadow = { nodeType: 11, childNodes: [{ nodeType: 1, tagName: 'SPAN', childNodes: [] }] };
+    const innerHost = { nodeType: 1, tagName: 'INNER-EL', shadowRoot: nestedShadow, childNodes: [] };
+    const outerShadow = { nodeType: 11, childNodes: [innerHost] };
+    const wujieHost = { nodeType: 1, tagName: 'WUJIE-APP', shadowRoot: outerShadow, childNodes: [] };
+    let capturedOpts = null;
+    global.document = {
+      documentElement: {
+        nodeType: 1,
+        tagName: 'HTML',
+        attributes: [{ name: 'lang', value: 'zh-CN' }, { name: 'data-theme', value: 'a"b&c' }],
+        childNodes: [{ nodeType: 1, tagName: 'BODY', childNodes: [wujieHost] }],
+        getHTML(opts) {
+          capturedOpts = opts;
+          return '<body><wujie-app>serialized</wujie-app></body>';
+        },
+      },
+    };
+    const standaloneGetHtml = new Function(`return ${core.getOuterHtmlInPage.toString()}`)();
+    const htmlViaGetHtml = standaloneGetHtml();
+    assert.equal(capturedOpts.serializableShadowRoots, true);
+    assert.deepEqual(capturedOpts.shadowRoots, [outerShadow, nestedShadow]);
+    assert.equal(
+      htmlViaGetHtml,
+      '<html lang="zh-CN" data-theme="a&quot;b&amp;c"><body><wujie-app>serialized</wujie-app></body></html>',
+    );
+
+    // 3) Fallback serializer when getHTML is absent
+    const deepText = { nodeType: 3, nodeValue: '播放 8164 <test>' };
+    const brNode = { nodeType: 1, tagName: 'BR', attributes: [], childNodes: [] };
+    const fallbackNestedShadow = {
+      childNodes: [{ nodeType: 1, tagName: 'SPAN', attributes: [], childNodes: [deepText] }],
+    };
+    const fallbackInnerHost = {
+      nodeType: 1,
+      tagName: 'INNER-CARD',
+      attributes: [{ name: 'class', value: 'card' }],
+      shadowRoot: fallbackNestedShadow,
+      childNodes: [],
+    };
+    const fallbackOuterShadow = {
+      childNodes: [
+        { nodeType: 1, tagName: 'DIV', attributes: [], childNodes: [fallbackInnerHost, brNode] },
+      ],
+    };
+    const fallbackHost = {
+      nodeType: 1,
+      tagName: 'WUJIE-APP',
+      attributes: [{ name: 'data-wujie-id', value: 'statistic' }],
+      shadowRoot: fallbackOuterShadow,
+      childNodes: [{ nodeType: 8, nodeValue: 'light-comment' }],
+    };
+    global.document = {
+      documentElement: {
+        nodeType: 1,
+        tagName: 'HTML',
+        attributes: [{ name: 'lang', value: 'zh-CN' }],
+        childNodes: [{ nodeType: 1, tagName: 'BODY', childNodes: [fallbackHost] }],
+      },
+    };
+    const fallbackHtml = standaloneGetHtml();
+    assert.equal(
+      fallbackHtml,
+      '<html lang="zh-CN"><body><wujie-app data-wujie-id="statistic"><template shadowrootmode="open"><div><inner-card class="card"><template shadowrootmode="open"><span>播放 8164 &lt;test&gt;</span></template></inner-card><br></div></template><!--light-comment--></wujie-app></body></html>',
+    );
+  });
+
+  it('clicks, scrolls, and wheels inside open shadow roots as standalone serialized functions', async () => {
+    delete require.cache[require.resolve('../../protocol/page-interact-core')];
+    const core = require('../../protocol/page-interact-core');
+
+    const clicks = [];
+    const scrolledNodes = [];
+    const containerScrolls = [];
+    const wheelEvents = [];
+
+    const leafSpan = {
+      tagName: 'SPAN',
+      innerText: '视频数据',
+      textContent: '视频数据',
+      scrollIntoView() { scrolledNodes.push(this); },
+      click() { clicks.push(this); },
+    };
+    const wrapperDiv = {
+      tagName: 'DIV',
+      innerText: '数据中心 视频数据',
+      textContent: '数据中心 视频数据',
+      contains(other) { return other === leafSpan; },
+      scrollIntoView() { scrolledNodes.push(this); },
+      click() { clicks.push(this); },
+    };
+
+    const scrollableHost = {
+      tagName: 'DIV',
+      scrollHeight: 2000,
+      clientHeight: 500,
+      scrollWidth: 400,
+      clientWidth: 400,
+      parentElement: null,
+      scrollBy(dx, dy) { containerScrolls.push([dx, dy]); },
+      getBoundingClientRect() { return { left: 10, top: 20, width: 300, height: 400 }; },
+      scrollIntoView() {},
+    };
+    const innerContent = {
+      tagName: 'SECTION',
+      parentElement: null,
+      getRootNode() { return { host: scrollableHost }; },
+      dispatchEvent(ev) { wheelEvents.push(ev); return true; },
+      getBoundingClientRect() { return { left: 20, top: 30, width: 200, height: 100 }; },
+      scrollIntoView() { scrolledNodes.push(this); },
+    };
+    const shadowRoot = {
+      querySelectorAll(sel) {
+        if (sel === '*') return [wrapperDiv, leafSpan];
+        if (sel === '.scroll-target') return [innerContent];
+        return [];
+      },
+      querySelector(sel) {
+        if (sel === '.scroll-target') return innerContent;
+        return null;
+      },
+      elementFromPoint() { return innerContent; },
+    };
+    const shadowHost = {
+      tagName: 'WUJIE-APP',
+      shadowRoot,
+      getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
+    };
+    scrollableHost.parentElement = shadowHost;
+
+    global.window = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      __jsEyesRefStore: null,
+      scrollBy() {},
+    };
+    global.getComputedStyle = (el) => (el === scrollableHost ? { overflowY: 'auto', overflowX: 'hidden' } : { overflowY: 'visible', overflowX: 'visible' });
+    global.Event = class Event { constructor(type, opts) { this.type = type; Object.assign(this, opts); } };
+    global.WheelEvent = class WheelEvent extends global.Event {};
+    global.document = {
+      body: { scrollHeight: 1200 },
+      documentElement: {
+        querySelectorAll(sel) { return sel === '*' ? [shadowHost] : []; },
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      elementFromPoint() { return shadowHost; },
+    };
+
+    const standaloneClick = new Function(`return ${core.clickInPage.toString()}`)();
+    const standaloneScroll = new Function(`return ${core.scrollInPage.toString()}`)();
+    const standaloneWheel = new Function(`return ${core.wheelInPage.toString()}`)();
+
+    const clickRes = standaloneClick('', '视频数据', 0, '');
+    assert.equal(clickRes.success, true);
+    assert.equal(clickRes.tag, 'SPAN');
+    assert.deepEqual(clicks, [leafSpan]);
+
+    const scrollRes = standaloneScroll('', '.scroll-target', 0, '');
+    assert.equal(scrollRes.success, true);
+    assert.equal(scrollRes.selector, '.scroll-target');
+    assert.ok(scrolledNodes.includes(innerContent));
+
+    const wheelRes = await standaloneWheel({ selector: '.scroll-target', deltaY: 240, steps: 2, durationMs: 0 });
+    assert.equal(wheelRes.success, true);
+    assert.equal(wheelEvents.length, 2);
+    assert.deepEqual(containerScrolls, [[0, 120], [0, 120]]);
+  });
 });
 
 function loadWithDom(spec) {

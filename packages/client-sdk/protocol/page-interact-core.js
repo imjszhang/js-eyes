@@ -189,39 +189,103 @@ function collectPageState(maxElements, interactiveOnly) {
   };
 }
 
-function findBySelector(sel, textMatch, idx) {
-  var el;
-  if (textMatch) {
-    var all = document.querySelectorAll(sel || '*');
-    var matches = [];
-    for (var i = 0; i < all.length; i++) {
-      if ((all[i].innerText || '').trim().indexOf(textMatch) !== -1) matches.push(all[i]);
-    }
-    el = matches[idx] || null;
-  } else if (sel && (sel.startsWith('//') || sel.startsWith('(//'))) {
-    var xr = document.evaluate(sel, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-    el = xr.snapshotItem(idx);
-  } else if (sel) {
-    el = document.querySelectorAll(sel)[idx] || null;
-  }
-  return el;
-}
-
 function clickInPage(sel, textMatch, idx, ref) {
+  function lookupRef(r) {
+    if (!r) return { success: false, error: 'REF_STALE', code: 'REF_STALE' };
+    var win = /** @type {any} */ (window);
+    var store = win.__jsEyesRefStore;
+    if (!store || typeof store !== 'object' || !store.map) {
+      return { success: false, error: 'REF_STALE', code: 'REF_STALE' };
+    }
+    var entry = store.map[String(r)];
+    if (!entry || entry.generation !== store.generation || !entry.el || !entry.el.isConnected) {
+      return { success: false, error: 'REF_STALE', code: 'REF_STALE' };
+    }
+    return { success: true, el: entry.el };
+  }
+  function collectShadowRoots(root, out, depth) {
+    if (!root || depth > 16) return;
+    var nodes = typeof root.querySelectorAll === 'function' ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node && node.shadowRoot && out.indexOf(node.shadowRoot) === -1) {
+        out.push(node.shadowRoot);
+        collectShadowRoots(node.shadowRoot, out, depth + 1);
+      }
+    }
+  }
+  function findInLightDom(selector, text, index) {
+    if (text) {
+      var all = document.querySelectorAll(selector || '*');
+      var matches = [];
+      for (var i = 0; i < all.length; i++) {
+        if ((all[i].innerText || '').trim().indexOf(text) !== -1) matches.push(all[i]);
+      }
+      return matches[index] || null;
+    }
+    if (selector && (selector.startsWith('//') || selector.startsWith('(//'))) {
+      var xr = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      return xr.snapshotItem(index);
+    }
+    if (selector) {
+      return document.querySelectorAll(selector)[index] || null;
+    }
+    return null;
+  }
+  function findInShadowDoms(selector, text, index) {
+    if (selector && (selector.startsWith('//') || selector.startsWith('(//'))) return null;
+    var roots = [];
+    collectShadowRoots(document.documentElement || document, roots, 0);
+    if (roots.length === 0) return null;
+    var matches = [];
+    var querySel = selector || '*';
+    for (var r = 0; r < roots.length; r++) {
+      var sr = roots[r];
+      if (!sr || typeof sr.querySelectorAll !== 'function') continue;
+      var nodes = sr.querySelectorAll(querySel);
+      for (var j = 0; j < nodes.length; j++) {
+        var node = nodes[j];
+        if (text) {
+          var content = (node.innerText || node.textContent || '').trim();
+          if (content.indexOf(text) !== -1) matches.push(node);
+        } else {
+          matches.push(node);
+        }
+      }
+    }
+    if (text && (!selector || selector === '*') && matches.length > 1) {
+      var leafMost = [];
+      for (var k = 0; k < matches.length; k++) {
+        var cand = matches[k];
+        var hasMatchingDescendant = false;
+        for (var m = 0; m < matches.length; m++) {
+          if (m !== k && typeof cand.contains === 'function' && cand.contains(matches[m])) {
+            hasMatchingDescendant = true;
+            break;
+          }
+        }
+        if (!hasMatchingDescendant) leafMost.push(cand);
+      }
+      if (leafMost.length > 0) matches = leafMost;
+    }
+    return matches[index] || null;
+  }
+
   var el;
+  var targetIndex = idx || 0;
   if (ref) {
-    var resolved = resolveRef(ref);
+    var resolved = lookupRef(ref);
     if (!resolved.success) return resolved;
     el = resolved.el;
   } else {
-    el = findBySelector(sel, textMatch, idx);
+    el = findInLightDom(sel, textMatch, targetIndex) || findInShadowDoms(sel, textMatch, targetIndex);
   }
   if (!el) {
     return { success: false, error: '未找到匹配元素: ' + sel + (textMatch ? ' (text=' + textMatch + ')' : '') };
   }
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el.click();
-  return { success: true, tag: el.tagName, text: (el.innerText || '').substring(0, 100) };
+  return { success: true, tag: el.tagName, text: (el.innerText || el.textContent || '').substring(0, 100) };
 }
 
 function fillInPage(sel, val, clear, idx, ref) {
@@ -270,14 +334,52 @@ function fillInPage(sel, val, clear, idx, ref) {
 }
 
 function scrollInPage(scrollTarget, sel, px, ref) {
+  function lookupRef(r) {
+    if (!r) return { success: false, error: 'REF_STALE', code: 'REF_STALE' };
+    var win = /** @type {any} */ (window);
+    var store = win.__jsEyesRefStore;
+    if (!store || typeof store !== 'object' || !store.map) {
+      return { success: false, error: 'REF_STALE', code: 'REF_STALE' };
+    }
+    var entry = store.map[String(r)];
+    if (!entry || entry.generation !== store.generation || !entry.el || !entry.el.isConnected) {
+      return { success: false, error: 'REF_STALE', code: 'REF_STALE' };
+    }
+    return { success: true, el: entry.el };
+  }
+  function collectShadowRoots(root, out, depth) {
+    if (!root || depth > 16) return;
+    var nodes = typeof root.querySelectorAll === 'function' ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node && node.shadowRoot && out.indexOf(node.shadowRoot) === -1) {
+        out.push(node.shadowRoot);
+        collectShadowRoots(node.shadowRoot, out, depth + 1);
+      }
+    }
+  }
+  function queryDeep(selector) {
+    var direct = document.querySelector(selector);
+    if (direct) return direct;
+    var roots = [];
+    collectShadowRoots(document.documentElement || document, roots, 0);
+    for (var i = 0; i < roots.length; i++) {
+      if (roots[i] && typeof roots[i].querySelector === 'function') {
+        var found = roots[i].querySelector(selector);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
   if (ref) {
-    var resolved = resolveRef(ref);
+    var resolved = lookupRef(ref);
     if (!resolved.success) return resolved;
     resolved.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return { success: true, scrolledTo: 'ref', ref: ref };
   }
   if (sel) {
-    var el = document.querySelector(sel);
+    var el = queryDeep(sel);
     if (!el) return { success: false, error: '未找到元素: ' + sel };
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return { success: true, scrolledTo: 'element', selector: sel };
@@ -456,7 +558,124 @@ function injectCssInPage(css) {
 }
 
 function getOuterHtmlInPage() {
-  return document.documentElement ? document.documentElement.outerHTML : '';
+  var docEl = document.documentElement;
+  if (!docEl) return '';
+
+  function collectShadowRoots(root, out, depth) {
+    if (!root || depth > 16) return;
+    var kids = root.children || root.childNodes;
+    if (kids && kids.length > 0) {
+      for (var i = 0; i < kids.length; i++) {
+        var child = kids[i];
+        if (!child || (child.nodeType != null && child.nodeType !== 1 && !child.tagName)) continue;
+        if (child.shadowRoot && out.indexOf(child.shadowRoot) === -1) {
+          out.push(child.shadowRoot);
+          collectShadowRoots(child.shadowRoot, out, depth + 1);
+        }
+        collectShadowRoots(child, out, depth + 1);
+      }
+      return;
+    }
+    if (typeof root.querySelectorAll === 'function') {
+      var nodes = root.querySelectorAll('*');
+      for (var j = 0; j < nodes.length; j++) {
+        var node = nodes[j];
+        if (node && node.shadowRoot && out.indexOf(node.shadowRoot) === -1) {
+          out.push(node.shadowRoot);
+          collectShadowRoots(node.shadowRoot, out, depth + 1);
+        }
+      }
+    }
+  }
+
+  function escapeAttr(val) {
+    return String(val == null ? '' : val)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function escapeText(val) {
+    return String(val == null ? '' : val)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function serializeAttrs(el) {
+    var out = '';
+    var attrs = el && el.attributes;
+    if (!attrs) return out;
+    for (var i = 0; i < attrs.length; i++) {
+      var a = attrs[i];
+      if (!a || !a.name) continue;
+      out += ' ' + a.name + '="' + escapeAttr(a.value) + '"';
+    }
+    return out;
+  }
+
+  var shadowRoots = [];
+  if (docEl.shadowRoot) {
+    shadowRoots.push(docEl.shadowRoot);
+    collectShadowRoots(docEl.shadowRoot, shadowRoots, 1);
+  }
+  collectShadowRoots(docEl, shadowRoots, 0);
+
+  if (shadowRoots.length === 0) {
+    return docEl.outerHTML || '';
+  }
+
+  if (typeof docEl.getHTML === 'function') {
+    return '<html' + serializeAttrs(docEl) + '>'
+      + docEl.getHTML({ serializableShadowRoots: true, shadowRoots: shadowRoots })
+      + '</html>';
+  }
+
+  var VOID_TAGS = {
+    area: 1, base: 1, br: 1, col: 1, embed: 1, hr: 1, img: 1,
+    input: 1, link: 1, meta: 1, param: 1, source: 1, track: 1, wbr: 1,
+  };
+  var RAW_TAGS = { script: 1, style: 1 };
+
+  function serializeChildren(container, depth) {
+    if (!container || depth > 40) return '';
+    var list = container.childNodes || container.children || [];
+    var out = '';
+    for (var i = 0; i < list.length; i++) {
+      out += serializeNode(list[i], depth);
+    }
+    return out;
+  }
+
+  function serializeNode(node, depth) {
+    if (!node || depth > 40) return '';
+    if (node.nodeType === 3) {
+      return escapeText(node.nodeValue != null ? node.nodeValue : node.textContent);
+    }
+    if (node.nodeType === 8) {
+      return '<!--' + String(node.nodeValue || '').replace(/-->/g, '--&gt;') + '-->';
+    }
+    if (node.nodeType === 1 || node.tagName) {
+      var tag = String(node.tagName || '').toLowerCase();
+      if (!tag) return '';
+      var open = '<' + tag + serializeAttrs(node);
+      if (VOID_TAGS[tag]) return open + '>';
+      var inner = '';
+      if (node.shadowRoot) {
+        inner += '<template shadowrootmode="open">' + serializeChildren(node.shadowRoot, depth + 1) + '</template>';
+      }
+      if (RAW_TAGS[tag]) {
+        inner += String(node.textContent != null ? node.textContent : node.innerHTML || '');
+      } else {
+        inner += serializeChildren(node, depth + 1);
+      }
+      return open + '>' + inner + '</' + tag + '>';
+    }
+    return '';
+  }
+
+  return serializeNode(docEl, 0);
 }
 
 function getPageInfoInPage() {
@@ -685,6 +904,30 @@ function wheelInPage(spec) {
     if (!entry || entry.generation !== store.generation || !entry.el || !entry.el.isConnected) return null;
     return entry.el;
   }
+  function collectShadowRoots(root, out, depth) {
+    if (!root || depth > 16) return;
+    var nodes = typeof root.querySelectorAll === 'function' ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node && node.shadowRoot && out.indexOf(node.shadowRoot) === -1) {
+        out.push(node.shadowRoot);
+        collectShadowRoots(node.shadowRoot, out, depth + 1);
+      }
+    }
+  }
+  function queryDeep(selector) {
+    var direct = document.querySelector(selector);
+    if (direct) return direct;
+    var roots = [];
+    collectShadowRoots(document.documentElement || document, roots, 0);
+    for (var i = 0; i < roots.length; i++) {
+      if (roots[i] && typeof roots[i].querySelector === 'function') {
+        var found = roots[i].querySelector(selector);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
   var x;
   var y;
   if (opts.ref) {
@@ -695,7 +938,7 @@ function wheelInPage(spec) {
     x = Math.round(rr.left + rr.width / 2);
     y = Math.round(rr.top + rr.height / 2);
   } else if (opts.selector) {
-    var selEl = document.querySelector(opts.selector);
+    var selEl = queryDeep(opts.selector);
     if (!selEl) return Promise.resolve({ success: false, error: '未找到元素: ' + opts.selector });
     if (typeof selEl.scrollIntoView === 'function') selEl.scrollIntoView({ behavior: 'instant', block: 'center' });
     var sr = selEl.getBoundingClientRect();
@@ -723,13 +966,20 @@ function wheelInPage(spec) {
         var canX = style && (style.overflowX === 'auto' || style.overflowX === 'scroll') && cur.scrollWidth > cur.clientWidth;
         if ((deltaY && canY) || (deltaX && canX)) return cur;
       } catch (e) { /* ignore */ }
-      cur = cur.parentElement;
+      cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
     }
     return null;
   }
 
   var target = (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null)
     || document.body || document.documentElement;
+  var shadowDepth = 0;
+  while (target && target.shadowRoot && typeof target.shadowRoot.elementFromPoint === 'function' && shadowDepth < 16) {
+    var deeper = target.shadowRoot.elementFromPoint(x, y);
+    if (!deeper || deeper === target) break;
+    target = deeper;
+    shadowDepth += 1;
+  }
   var scrollable = findScrollable(target);
 
   return new Promise(function (resolve) {
