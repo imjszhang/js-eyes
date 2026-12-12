@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-13
+
+### Added
+
+- Open Shadow DOM support across `@js-eyes/client-sdk/protocol/page-interact-core`:
+  - Make `getOuterHtmlInPage`, `clickInPage`, `scrollInPage`, and `wheelInPage`
+    self-contained for Chrome MV3 `chrome.scripting.executeScript({ func })`
+    injection while sharing traversal with CDP/BiDi connectors.
+  - Serialize open shadow roots via `getHTML({ serializableShadowRoots: true })`
+    with recursive `<template shadowrootmode="open">` fallback and a zero-overhead
+    Light DOM fast path.
+  - Traverse open shadow roots for selector matching, visibility, text/button
+    fallback, click, scroll, and wheel targets.
+
+### Changed
+
+- Default `egressAllowlist` to wildcard while allowing explicit restriction.
+- Extract Chrome/Firefox browser extensions to standalone
+  `imjszhang/js-eyes-extension` repository and document extension-free CDP/BiDi
+  mode.
+
+### Security
+
+- Update `ws` to `^8.23.2` (`GHSA-37g9-w4hg-h9qr`) and `cross-spawn` to `7.1.2`
+  (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`).
+- Update scoped `archiver -> readdir-glob -> minimatch` to `^11.0.12`
+  (`GHSA-3924-r96c-gp9w`) and override `css-what` to `8.1.0` for `cheerio`
+  (`GHSA-4x64-245j-54h4`, `GHSA-2xp8-p559-r942`, `GHSA-9j36-46c5-8qff`).
+
 ## [2.12.0] - 2026-11-26
 
 ### Added
